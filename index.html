@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <title>영어 단어 테스트지 생성기 (고정확도 버전)</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <script src="https://unpkg.com/tesseract.js@v6.0.0/dist/tesseract.min.js"></script>
+  <style>
+    body {
+      font-family: 'Noto Sans KR', sans-serif;
+      background: #0f172a;
+      color: #e5e7eb;
+      text-align: center;
+      padding: 16px;
+    }
+    h1 { margin-bottom: 6px; }
+    p { color: #cbd5f5; font-size: 0.9rem; margin-top: 0; }
+    .controls { margin: 12px 0; display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
+    button {
+      padding: 7px 13px; border: none; border-radius: 999px;
+      background: #2563eb; color: white; cursor: pointer; font-size: 0.85rem;
+    }
+    button:hover { background: #1d4ed8; }
+    #status { font-size: 0.85rem; margin: 10px 0; }
+    textarea {
+      width: 90%; max-width: 500px; height: 100px;
+      background: #1e293b; color: white; border: 1px solid #475569;
+      border-radius: 6px; padding: 8px; margin-top: 8px;
+    }
+    #testSheet {
+      width: 210mm; height: 297mm; background: white; color: black;
+      margin: 20px auto; border: 1px solid #e5e7eb;
+      padding: 50px 20mm 20mm 20mm; box-sizing: border-box;
+    }
+    #testSheet table { width: 100%; border-collapse: collapse; }
+    #testSheet td { border: 1px solid #d1d5db; height: 8mm; padding: 2px 4px; }
+    @media print { body{background:white;} .controls,textarea,#status{display:none;} }
+  </style>
+</head>
+<body>
+  <h1>📘 영어 단어 테스트지 생성기 (v3)</h1>
+  <p>OCR 인식률을 높이고 자동 보정을 추가했어요.</p>
+
+  <div class="controls">
+    <input type="file" id="imageInput" accept="image/*" />
+    <button id="shuffleBtn">랜덤 섞기</button>
+    <button id="ver1Btn">버전1 (영어단어)</button>
+    <button id="ver2Btn">버전2 (한글뜻)</button>
+    <button id="printBtn">프린트</button>
+  </div>
+
+  <div id="status">📷 이미지를 업로드해 인식해보세요.</div>
+  <textarea id="rawText" placeholder="인식된 텍스트가 여기에 표시됩니다. 필요시 수정 후 다시 생성 가능."></textarea>
+
+  <div id="testSheet"></div>
+
+<script>
+const imageInput = document.getElementById("imageInput");
+const rawText = document.getElementById("rawText");
+const statusText = document.getElementById("status");
+const shuffleBtn = document.getElementById("shuffleBtn");
+const ver1Btn = document.getElementById("ver1Btn");
+const ver2Btn = document.getElementById("ver2Btn");
+const printBtn = document.getElementById("printBtn");
+const testSheet = document.getElementById("testSheet");
+
+let vocabList = [];
+let shuffledList = [];
+
+function isHangul(str){ return /^[가-힣]+$/.test(str); }
+
+function cleanWord(str){
+  return str.replace(/[^A-Za-z가-힣\s]/g,"").replace(/\s{2,}/g," ").trim();
+}
+
+function fixKoreanSpacing(str){
+  const tokens = str.split(/\s+/).filter(Boolean);
+  const merged=[];
+  for(let i=0;i<tokens.length;i++){
+    const cur=tokens[i]; const next=tokens[i+1];
+    if(next && isHangul(cur)&&isHangul(next)&&
+      (cur.length===1||next.length===1)){
+      merged.push(cur+next); i++;
+    } else merged.push(cur);
+  }
+  return merged.join(" ");
+}
+
+function parseText(text){
+  const lines = text.split(/\r?\n/);
+  const parsed=[];
+  for(const line of lines){
+    const cleaned=cleanWord(line);
+    if(!cleaned.includes(" ")) continue;
+    const parts=cleaned.split(/\s+/);
+    const eng=parts[0];
+    const kor=fixKoreanSpacing(parts.slice(1).join(" "));
+    parsed.push({eng,kor});
+  }
+  return parsed;
+}
+
+imageInput.addEventListener("change", async(e)=>{
+  const file=e.target.files[0];
+  if(!file)return;
+  statusText.textContent="🧠 고정확도 OCR 인식 중...";
+  const result=await Tesseract.recognize(file,"eng+kor",{
+    tessedit_char_whitelist:"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz가-힣 ",
+    dpi:300, psm:6,
+    logger:m=>{ if(m.status==="recognizing text"){ statusText.textContent=`인식 중... ${Math.round(m.progress*100)}%`; } }
+  });
+  const text=result.data.text||"";
+  rawText.value=text;
+  vocabList=parseText(text);
+  shuffledList=[...vocabList];
+  statusText.textContent=`✅ ${vocabList.length}개의 단어를 인식했습니다.`;
+});
+
+shuffleBtn.addEventListener("click",()=>{
+  if(vocabList.length===0)return alert("먼저 이미지를 업로드하세요!");
+  shuffledList=vocabList.sort(()=>Math.random()-0.5);
+  statusText.textContent="🔀 단어를 랜덤으로 섞었습니다.";
+});
+
+function makeSheet(version){
+  if(shuffledList.length===0)return alert("단어가 없습니다.");
+  const rows=25,cols=4,table=document.createElement("table");
+  let html="<table>";
+  for(let r=0;r<rows;r++){
+    html+="<tr>";
+    for(let c=0;c<cols;c++){
+      let cell="";
+      if(c===0||c===2){
+        const idx=r+(c===2?25:0);
+        if(idx<shuffledList.length){
+          const pair=shuffledList[idx];
+          cell=version===1?pair.eng:pair.kor;
+        }
+      }
+      html+=`<td>${cell}</td>`;
+    }
+    html+="</tr>";
+  }
+  html+="</table>";
+  testSheet.innerHTML=html;
+}
+
+ver1Btn.addEventListener("click",()=>makeSheet(1));
+ver2Btn.addEventListener("click",()=>makeSheet(2));
+printBtn.addEventListener("click",()=>window.print());
+</script>
+</body>
+</html>
